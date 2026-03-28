@@ -1,11 +1,23 @@
 // This controller mixes in and drives rive_native-internal semantics
 // types (RiveSemanticsMixin) intentionally.
 // ignore_for_file: invalid_use_of_internal_member
+import 'dart:developer' as developer;
+
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/gestures.dart';
 import 'package:rive/rive.dart';
 import 'package:rive_native/rive_native.dart'
     show RiveKeyboardFocusMixin, RiveSemanticsMixin;
+
+/// Global toggle for per-artboard advance profiling.
+///
+/// When enabled, each [RiveWidgetController.advance] call emits a
+/// `dart:developer` [developer.Timeline] sync event named
+/// `Rive.advance:<artboard>` with the advance duration in microseconds
+/// and whether the state machine reported a change.
+///
+/// Set to `true` from app code (e.g. behind a feature flag) to activate.
+bool riveAdvanceProfilingEnabled = false;
 
 /// {@template rive_controller}
 /// This controller builds on top of the concept of a Rive painter, but
@@ -28,6 +40,9 @@ base class RiveWidgetController extends BasicArtboardPainter
 
   @override
   StateMachine? get semanticsStateMachine => stateMachine;
+
+  /// Cached label for profiling (avoids string allocation per frame).
+  late final String _profilingLabel;
 
   /// {@macro rive_controller}
   /// - The [file] parameter is the Rive file to paint.
@@ -57,6 +72,7 @@ base class RiveWidgetController extends BasicArtboardPainter
   }) {
     artboard = _createArtboard(file, artboardSelector);
     stateMachine = _createStateMachine(artboard, stateMachineSelector);
+    _profilingLabel = 'Rive.advance:${artboard.name}';
     try {
       bind(main: main, globals: globals);
     } catch (_) {
@@ -406,10 +422,32 @@ base class RiveWidgetController extends BasicArtboardPainter
     }
   }
 
+  static final Stopwatch _profilingStopwatch = Stopwatch();
+
   @override
   bool advance(double elapsedSeconds) {
     _suppressEarlyRebindWarning = true;
     _repaintScheduled = false;
+
+    if (riveAdvanceProfilingEnabled) {
+      _profilingStopwatch.reset();
+      _profilingStopwatch.start();
+      final didAdvance = stateMachine.advanceAndApply(elapsedSeconds);
+      _profilingStopwatch.stop();
+
+      developer.Timeline.instantSync(
+        _profilingLabel,
+        arguments: {
+          'us': _profilingStopwatch.elapsedMicroseconds.toString(),
+          'didAdvance': didAdvance.toString(),
+          'elapsed': elapsedSeconds.toString(),
+        },
+      );
+
+      updateSemantics();
+      return didAdvance && active;
+    }
+
     final didAdvance = stateMachine.advanceAndApply(elapsedSeconds);
     updateSemantics();
     return didAdvance && active;
