@@ -1,5 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:rive/rive.dart';
+import 'package:rive_native/rive_native.dart'
+    // ignore: invalid_use_of_internal_member
+    show RiveFocusWidget, RiveSemanticsWidget;
+
+/// Controls whether a [RiveWidget] projects the artboard's semantic tree
+/// into Flutter's accessibility tree so screen readers can discover and
+/// interact with elements inside the animation.
+enum RiveSemantics {
+  /// The widget produces no accessibility information and never queries
+  /// or builds the semantic tree. This is the default; it costs nothing.
+  disabled,
+
+  /// The widget exposes semantic data authored in the Rive file as
+  /// Flutter semantics nodes, aligned with the visual positions of
+  /// elements. Once enabled, the controller keeps tracking semantics
+  /// until it is disposed.
+  enabled,
+
+  /// Semantics activate the first time the platform requests
+  /// accessibility (e.g. a screen reader connects) and then behave like
+  /// [enabled] for the controller's lifetime. Until that request nothing
+  /// is queried or built. On web the request arrives when the user's
+  /// screen reader activates the page, not at startup.
+  auto,
+}
 
 /// A widget that displays a Rive artboard.
 ///
@@ -23,6 +48,8 @@ import 'package:rive/rive.dart';
 /// explicit [sharedTexture]), and using [Factory.rive]. Higher values draw
 /// on top; painters sharing a value stack in widget-tree order. Changing it
 /// on a mounted widget restacks on the next frame.
+/// - The [keyboardFocus] parameter is whether the widget takes keyboard focus
+/// and routes Tab, arrows and typed keys to the graphic's focus tree.
 class RiveWidget extends StatefulWidget {
   const RiveWidget({
     super.key,
@@ -36,12 +63,22 @@ class RiveWidget extends StatefulWidget {
     this.sharedTexture,
     this.drawOrder = 1,
     this.renderResolution,
-  }) : assert(
+    this.drawOptimization,
+    this.semantics = RiveSemantics.disabled,
+    this.keyboardFocus = true,
+  })  : assert(
           renderResolution == null ||
               (!useSharedTexture && sharedTexture == null),
           'renderResolution has no effect when painting into a shared '
           'texture — the surface owns the allocation. Set it on RivePanel / '
           'RiveSurface instead.',
+        ),
+        assert(
+          drawOptimization == null ||
+              (!useSharedTexture && sharedTexture == null),
+          'drawOptimization has no effect when painting into a shared '
+          'texture - the texture decides when it redraws. Set it on '
+          'RivePanel / SharedRenderTexture instead.',
         );
 
   /// The controller of the graphic. Manages the artboard, state machine and data binding.
@@ -104,6 +141,30 @@ class RiveWidget extends StatefulWidget {
   /// is ignored when rendering with [Factory.flutter], where content paints
   /// directly into Flutter's canvas at composite resolution.
   final RenderResolution? renderResolution;
+
+  /// When the artboard is redrawn. Defaults to
+  /// [DrawOptimization.drawWhenChanged]. See [DrawOptimization].
+  ///
+  /// Only applies when the widget owns its texture: it must not be set
+  /// together with [useSharedTexture] or [sharedTexture] (set it on
+  /// [RivePanel] / [SharedRenderTexture] instead).
+  final DrawOptimization? drawOptimization;
+
+  /// Whether to expose the artboard's semantic tree to screen readers.
+  ///
+  /// Defaults to [RiveSemantics.disabled]. See [RiveSemantics].
+  final RiveSemantics semantics;
+
+  /// Whether the widget is a keyboard focus target for the graphic's focus
+  /// tree. When true (the default) and the content has focusable nodes,
+  /// tabbing into the widget focuses the first node; Tab and Shift+Tab move
+  /// focus inside the graphic and leave it at either end; arrow keys move
+  /// focus by position, and an arrow with no target in its direction is
+  /// handed to Flutter, which decides what happens (on the web it scrolls
+  /// and focus stays put); other keys go to the focused node. Content
+  /// without focus nodes is never a tab stop. Set false to keep the graphic
+  /// out of keyboard focus.
+  final bool keyboardFocus;
 
   @override
   State<RiveWidget> createState() => _RiveWidgetState();
@@ -194,19 +255,38 @@ class _RiveWidgetState extends State<RiveWidget> {
           'SharedRenderTexture via the sharedTexture parameter.',
         );
       }
-      return SharedTextureView(
+      return _wrap(SharedTextureView(
         artboard: widget.controller.artboard,
         painter: _ensurePainter(),
         sharedTexture: sharedTexture,
         drawOrder: widget.drawOrder,
-      );
+      ));
     }
 
-    return RiveArtboardWidget(
+    return _wrap(RiveArtboardWidget(
       artboard: widget.controller.artboard,
       painter: widget.controller,
       renderResolution:
           widget.renderResolution ?? RenderResolution.defaultValue,
+      drawOptimization:
+          widget.drawOptimization ?? DrawOptimization.drawWhenChanged,
+    ));
+  }
+
+  Widget _wrap(Widget child) => _withFocus(_withSemantics(child));
+
+  Widget _withFocus(Widget child) {
+    if (!widget.keyboardFocus) return child;
+    return RiveFocusWidget(painter: widget.controller, child: child);
+  }
+
+  Widget _withSemantics(Widget child) {
+    if (widget.semantics == RiveSemantics.disabled) return child;
+    return RiveSemanticsWidget(
+      artboard: widget.controller.artboard,
+      painter: widget.controller,
+      activateOnPlatformRequest: widget.semantics == RiveSemantics.auto,
+      child: child,
     );
   }
 

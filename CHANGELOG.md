@@ -1,3 +1,107 @@
+## 0.15.0-dev.5
+
+- Bumps to `rive_native: 0.2.0-dev.5`. Updates the Rive C++ runtime and renderer for the latest features, bug fixes, and performance improvements.
+
+### Changes
+
+- Breaking: `RiveNative.init()` returns a `RiveNativeInit` instead of a `bool`, on every platform. `RiveNativeReady` means Rive is ready. `RiveRendererUnavailable` means the device has no Rive renderer, so use `Factory.flutter`; its `reason` says why. `RiveNativeInitFailed` carries a `message` with the cause and fix, and the `error` and `stackTrace` behind it. `init()` never throws, a call after a failure tries again, and ignoring the result is an analyzer warning. Under `flutter test`, the published native libraries report `RiveRendererUnavailable`.
+- `File.decode`, `File.asset`, `File.url` and `File.path` throw a `StateError` with that message when `init()` failed. They used to decode against a runtime that never started.
+
+### Fixes
+
+- macOS, Windows: apps with several Flutter windows no longer crash when more than one window shows `Factory.rive` content.
+- Windows: closing one of several Flutter windows no longer frees the Rive renderer state the others still draw with.
+- Web: `StateMachine.inputs` and `StateMachine.inputAt` work in apps built with `--wasm`. They returned an empty list and `null`. See [#593](https://github.com/rive-app/rive-flutter/issues/593).
+- Web: a still artboard redraws when its images finish decoding. It used to show without them until something else changed it. Adds `RenderTexture.imageDecoded` for code that drives its own texture.
+- Web: an image drawn by more than one widget with `Factory.rive`, such as one from `Factory.rive.decodeImage`, uploads to the GPU once per widget instead of on every draw, which dropped frames while the widgets animated. See [#652](https://github.com/rive-app/rive-flutter/issues/652).
+- Web: large paths and gradients with many stops no longer fail with a detached `ArrayBuffer` error when building them grows Rive's memory.
+- `RenderPath.commands` returns its own path's commands when another path's commands are read before the loop ends. On web it also keeps working when Rive's memory grows mid-loop.
+- Android: supports Flutter's built-in Kotlin on Android Gradle Plugin 9. Builds with `android.builtInKotlin=true` no longer fail, and Flutter's "plugins that apply Kotlin Gradle Plugin (KGP)" warning no longer lists `rive_native`. See [#639](https://github.com/rive-app/rive-flutter/issues/639).
+- Android: removing a Rive widget no longer blocks the UI until Rive finishes the rendering already queued. While a script compiled its shaders for the first time, that froze the app for seconds. See [#661](https://github.com/rive-app/rive-flutter/issues/661).
+- Web: apps built with `--wasm` can read the values of `File.enums`, which threw a type error. Looking up view model properties, state machines or text runs by name, setting string and enum values, and typing into Rive text inputs keep working after Rive's memory grows. They failed with a detached `ArrayBuffer` error once enough files had loaded. Thanks [rydmike](https://github.com/rydmike) for the diagnosis and fix. See [#670](https://github.com/rive-app/rive-flutter/issues/670).
+- Web, `Factory.flutter`: content that Rive fades as a group, such as an artboard list item or a scripted drawable with an opacity below 1, draws faded. It drew at full opacity.
+- Web: `File.enums` returns an empty list after `dispose()`, as on native. It threw a `TypeError`.
+- Web, `--wasm`: `ArtboardPaintSource.updateDataBinds` and `RenderPaint.modulatedArtboard` return their result. They threw `JS value is not a boolean`.
+- Web: `RiveNative.init()` no longer hangs when the browser cannot load Rive's wasm files, for example when their host is unreachable, answers with an error, or serves a page in their place. It now completes and reports the failure.
+- `RiveNative.init()` no longer hangs on every later call after the native library fails to load or the render context fails to start. It reports the failure.
+- Web: when the browser refuses a WebGL2 context, `Factory.rive.isSupported` is false and decoding with `Factory.rive` returns null, as on a native device without the Rive renderer. `isSupported` was always true and the file drew nothing.
+- Web: when the first wasm build refuses to start and the host answers the compatibility build's path with a page, the failure names the compatibility build instead of rerunning the first one.
+- Android: builds no longer fail with `sh: dart: command not found` when `dart` is not on `PATH`, as with FVM, builds started from an IDE, and CI. The setup task runs the `dart` of the Flutter SDK building the app. See [#646](https://github.com/rive-app/rive-flutter/issues/646).
+- Windows: `dart run rive_native:setup` no longer fails with `Expand-Archive : A positional parameter cannot be found` when the package path contains a space. See [#647](https://github.com/rive-app/rive-flutter/issues/647).
+- `dart run rive_native:setup` with several platforms sets up all of them. It used to stop at the first one already set up. It also restores the libraries `flutter test` loads after a `flutter clean`.
+
+## 0.15.0-dev.4
+
+- Bumps to `rive_native: 0.2.0-dev.4`. Updates the Rive C++ runtime and renderer for the latest features, bug fixes, and performance improvements.
+
+### Changes
+
+- Breaking: custom painters separate advancing from drawing. A `RenderTexturePainter` implements `advance(elapsedSeconds)` and `paint(texture, devicePixelRatio, size)`; a `SharedTexturePainter` implements `advanceSharedTexture(elapsedSeconds)`, `needsSharedPaint` and `paintIntoSharedTexture(texture)`. The paint methods no longer take the elapsed time or return whether to keep advancing.
+- A focused text input now blurs when a primary press lands outside it, as a platform text field does.
+- Adds `PointerButton` and a `button` argument to `StateMachine.pointerDown`, `pointerUp`, `dragStart` and `dragEnd`, so listeners can match secondary and middle mouse buttons. `button` defaults to `PointerButton.primary`. `StateMachine.listensToButtonAt` reports whether a listener under a position responds to a button.
+
+### Performance
+
+- `RiveWidget` redraws only when its artboard changed, with both `Factory.rive` and `Factory.flutter`, and `RivePanel` redraws only when one of its widgets changed. A frame that advances without changing anything keeps showing the last drawn frame. Pass `drawOptimization: DrawOptimization.alwaysDraw` to `RiveWidget`, `RivePanel` or `SharedRenderTexture.create` to redraw every advanced frame. See [#665](https://github.com/rive-app/rive-flutter/issues/665).
+- Android: opt in with `RiveNative.init(androidHardwareBuffers: true)` and, on API 29 and up, Rive draws straight into hardware buffers that Flutter samples as-is, with no surface swap or blit per frame. On a Pixel 8a showing 8 to 16 widgets this frees about one CPU core and 20 to 40 MB of graphics memory; a widget whose scale animates, which recreates its texture every frame, drops fewer frames. Off by default; devices that cannot take the path, and everything below API 29, keep the surface path.
+
+### Fixes
+
+- `RiveWidgetBuilder` loads when `artboardSelector` or `stateMachineSelector` changes before the file finishes loading. It used to throw `LateInitializationError` and stay in `RiveLoading`. See [#653](https://github.com/rive-app/rive-flutter/issues/653).
+- `RiveWidgetBuilder` shows the new file when a selector changes while a new `fileLoader` is still loading. It used to keep showing the previous loader's file, which may already be disposed.
+- Android, OpenGL: Rive content that a script draws into a GPU canvas now renders. It came out empty, so a blur of it drew nothing, or a black band on Mali GPUs. See [#662](https://github.com/rive-app/rive-flutter/issues/662).
+- Android: the Rive Renderer releases the memory it allocated for drawing once the last Rive widget is gone.
+- Disposing a Rive widget no longer leaves its render target registered in the renderer. Over many widget lifetimes that let frames run further ahead of rendering. See [#660](https://github.com/rive-app/rive-flutter/issues/660).
+- `RiveSemantics`: semantics inside a nested artboard come back when its hidden host is shown again.
+- Windows: the app no longer hangs or crashes on exit while releasing the GPU device.
+- Web: with Chrome's draft WebGL extensions enabled, content no longer stops rendering after the first frame with `GL_INVALID_OPERATION: glBlitFramebuffer: Blit feedback loop`. See [#635](https://github.com/rive-app/rive-flutter/issues/635).
+- Passing a new controller to `RiveWidget` no longer leaves the internal `ArtboardWidgetPainter` that wrapped the previous controller undisposed. Disposing the controller is still up to you. See [#636](https://github.com/rive-app/rive-flutter/issues/636).
+- `Factory.flutter`: `File.decode()` no longer waits for images from unrelated `Factory.decodeImage()` calls. If one of those never completed, for example an image decode started in a widget test that has since ended, every later file decode hung. See [#658](https://github.com/rive-app/rive-flutter/issues/658).
+- iOS/macOS: Swift Package Manager no longer rejects the `rive_native` manifest with `value of type 'String' has no member 'replacingOccurrences'`, which stopped package resolution for the whole app. See [#634](https://github.com/rive-app/rive-flutter/issues/634).
+
+## 0.15.0-dev.3
+
+- Bumps to `rive_native: 0.2.0-dev.3`. Updates the Rive C++ runtime and renderer for the latest features, bug fixes, and performance improvements.
+- Adds keyboard focus to `RiveWidget`. When the graphic has focusable nodes, Tab and Shift+Tab move focus into and through it and out at either end, arrow keys move focus by position, and keys and typed characters reach the focused node, so a `TextInput` can be edited from the keyboard. Rive focus clears when Flutter focus leaves the widget. On by default; pass `keyboardFocus: false` to keep a graphic out of keyboard focus.
+- Adds `StateMachine.hasFocusNodes` and `StateMachine.focusState` (`FocusState`: `hasFocus`, `expectsKeyboardInput`).
+- Adds `File.artboardNames`, the artboard names in file order.
+
+### Android performance
+
+- Multiple `RiveWidget`s on screen no longer throttle each other or stay blank under load.
+- Heavy Rive content no longer drags down the app's frame rate.
+
+### Fixes
+
+- Animations keep their speed when frames are skipped under load, and no longer jump ahead when rendering pauses briefly, such as the iOS app switcher.
+- Windows: the Rive Renderer runs on GPUs limited to Direct3D feature level 11_0. Apps on that hardware used to crash on the first file load.
+- Windows: when the Rive Renderer cannot start (no GPU adapter or D3D11 device), loading a file with `Factory.rive` fails with a `RiveFileLoaderException` instead of crashing. Fall back to `Factory.flutter`.
+- Fixes a possible crash when a render texture and its deferred recording session are disposed in either order.
+
+## 0.15.0-dev.2
+
+- Bumps to `rive_native: 0.2.0-dev.2`. Updates the Rive C++ runtime and renderer for the latest features, bug fixes, and performance improvements.
+- Adds `RiveWidget.semantics`. Pass `RiveSemantics.enabled` to expose semantic data authored in the Rive file to screen readers, projected into Flutter's accessibility tree, or `RiveSemantics.auto` to activate only when the platform requests accessibility. The default, `RiveSemantics.disabled`, builds nothing and costs nothing.
+- Adds global view model support with automatic binding: `RiveWidgetController` now binds at construction - default instances for the main and every global view model - or pass the new `main` / `globals` constructor parameters to choose instances (e.g. `RiveWidgetController(file, globals: {'Theme': DataBind.byInstance(theme)})`). Rebind later with `controller.bind({main, globals})`: one rebind per call, applied as a delta on the current bindings. Debug builds warn once when `bind` runs before the controller's first advance - pass the configuration to the constructor instead. Read bound instances back via `controller.viewModelInstance` and `controller.globalViewModelInstance(name)` - live reads, same object every time. Read-backs are views: `DataBind.byInstance` and the state machine's staging calls accept only `BindableViewModelInstance` (what `ViewModel.createInstance` and its siblings return), so re-binding a read-back is a compile error - create your own instance to share state across slots or controllers (yours are never disposed by the runtime).
+- **Behavior change**: content with view models that was previously rendered unbound now renders its authored defaults, since construction binds automatically.
+- **Removed**: `controller.dataBind`, `RiveWidgetBuilder.dataBind`, and `RiveLoaded.viewModelInstance`. See Migration below; for a bridge with no call-site changes, `import 'package:rive/legacy.dart'` restores `controller.dataBind` and `RiveLoaded.viewModelInstance` as deprecated extensions (frozen, removed in a future release).
+
+### Migration
+
+- `controller.dataBind(x)` -> pass it at construction: `RiveWidgetController(file, main: x)`; read it back via `controller.viewModelInstance`. The controller owns what it resolves - drop any manual dispose (`byInstance` instances remain yours).
+- `RiveWidgetBuilder(dataBind: DataBind.auto())` -> delete the argument; construction now binds defaults automatically.
+- `RiveWidgetBuilder(dataBind: DataBind.byInstance(x))` -> `controller: (file) => RiveWidgetController(file, main: DataBind.byInstance(x))`.
+- `state.viewModelInstance` (on `RiveLoaded`) -> `state.controller.viewModelInstance`.
+- Kept an instance in use past its controller? Create it yourself (`ViewModel.create*`, e.g. `createDefaultInstance`) and pass it via `byInstance` - caller-created instances are never disposed by the runtime.
+
+### Fixes
+
+- `RiveWidgetBuilder` no longer disposes a view model instance supplied via `DataBind.byInstance`; caller-owned instances survive the widget.
+- `RiveWidgetBuilder` now disposes the previous controller and any view model instance it created when reconfigured (changed selectors), and when setup fails, instead of leaking them.
+- iOS: audio resumes when the app returns from the background. See [#563](https://github.com/rive-app/rive-flutter/issues/563).
+- Web: the deferred render worker works again on the Emscripten 4 build.
+- Web: a widget that reuses a pooled canvas no longer shows the previous widget's last frame until its first frame lands.
+
 ## 0.15.0-dev.1
 
 - Bumps to `rive_native: 0.2.0-dev.1`. Updates the Rive C++ runtime and renderer for the latest features, bug fixes, and performance improvements.

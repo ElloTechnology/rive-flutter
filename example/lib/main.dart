@@ -4,17 +4,51 @@ import 'package:flutter/material.dart';
 import 'package:rive_example/advanced/advanced.dart';
 import 'package:rive_example/colors.dart';
 import 'package:rive_example/examples/examples.dart';
+import 'package:rive_example/pacing_overlay.dart';
 import 'package:rive/rive.dart' as rive;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await rive.RiveNative.init();
+  // The example opts Android in to the hardware buffer present; it is off by
+  // default for apps.
+  switch (await rive.RiveNative.init(androidHardwareBuffers: true)) {
+    case rive.RiveNativeReady():
+      break;
+    case rive.RiveRendererUnavailable(:final reason):
+      debugPrint('Rive renderer unavailable ($reason), using Flutter');
+      RiveExampleApp.factoryToUse = RiveFactoryToUse.flutter;
+    case rive.RiveNativeInitFailed(:final message):
+      throw StateError(message);
+  }
+
+  // Scripted benchmark runs open the page straight from a deep link, e.g.
+  // `riveexample://bench?asset=rewards.riv&count=4&stats=1`. Everything else
+  // starts on the example list.
+  final launch = Uri.tryParse(
+    WidgetsBinding.instance.platformDispatcher.defaultRouteName,
+  );
+  final benchmark = launch != null && launch.host == 'bench'
+      ? ExampleRendererBenchmark(
+          config: BenchConfig.fromQuery(launch.queryParameters),
+        )
+      : null;
+  if (benchmark != null) {
+    RiveExampleApp.factoryToUse =
+        launch!.queryParameters['renderer'] == 'flutter'
+            ? RiveFactoryToUse.flutter
+            : RiveFactoryToUse.rive;
+  }
 
   runApp(
     MaterialApp(
       title: 'Rive Example',
-      // showPerformanceOverlay: true,
-      home: const RiveExampleApp(),
+      // Build with --dart-define=PERF_OVERLAY=true to show it.
+      showPerformanceOverlay: const bool.fromEnvironment('PERF_OVERLAY'),
+      builder: (context, child) => RivePacingOverlayHost(
+        riveFactory: () => RiveExampleApp.getCurrentFactory,
+        child: child ?? const SizedBox.shrink(),
+      ),
+      home: benchmark ?? const RiveExampleApp(),
       darkTheme: ThemeData(
         fontFamily: 'JetBrainsMono',
         brightness: Brightness.dark,
@@ -46,9 +80,9 @@ class RiveExampleApp extends StatefulWidget {
   static RiveFactoryToUse factoryToUse = RiveFactoryToUse.rive;
 
   static rive.Factory get getCurrentFactory => switch (factoryToUse) {
-        RiveFactoryToUse.rive => rive.Factory.rive,
-        RiveFactoryToUse.flutter => rive.Factory.flutter,
-      };
+    RiveFactoryToUse.rive => rive.Factory.rive,
+    RiveFactoryToUse.flutter => rive.Factory.flutter,
+  };
 
   @override
   State<RiveExampleApp> createState() => _RiveExampleAppState();
@@ -113,6 +147,32 @@ class _RiveExampleAppState extends State<RiveExampleApp> {
         'Responsive Layouts',
         ExampleResponsiveLayouts(),
         'Create responsive Rive graphics that adapt to screen size.',
+      ),
+      _Page(
+        'Semantics [Omni]',
+        ExampleSemanticsOmni(),
+        'All-purpose semantics testing: pick an artboard from semantics.riv '
+            'and inspect its semantic tree.',
+        selfManaged: true,
+      ),
+      _Page(
+        'Semantics [Examples]',
+        ExampleSemantics(),
+        'Expose authored semantic data to screen readers with '
+            'RiveWidget.semantics.',
+        selfManaged: true,
+      ),
+      _Page(
+        'Keyboard focus',
+        ExampleFocus(),
+        'Tab, arrows and typed keys drive the focus tree in focus.riv; pick '
+            'an artboard per scenario.',
+      ),
+      _Page(
+        'Scroll',
+        ExampleScroll(),
+        'A list of interactive rows with a scroll bar from scroll.riv, in '
+            'elastic, clamped and virtualized variants.',
       ),
       _Page('Events', ExampleEvents(), 'Handle Rive events.'),
       _Page('Audio', ExampleRiveAudio(), 'Example Rive file with audio.'),
@@ -197,6 +257,13 @@ class _RiveExampleAppState extends State<RiveExampleApp> {
       //     'Internationalize Rive graphics with Flutter i18n.'),
     ]),
     const _Section('Performance/Memory testing', [
+      _Page(
+        'Renderer benchmark',
+        ExampleRendererBenchmark(),
+        'Compare the Rive and Flutter renderers on the same content: pick a '
+            'file, how many copies, one texture each or a shared one, and '
+            'watch the perf overlay.',
+      ),
       _Page(
         'Graphic resizing test',
         TestGraphicResizing(),
@@ -377,7 +444,19 @@ class _Page {
   final Widget page;
   final String description;
 
-  const _Page(this.name, this.page, this.description);
+  /// When true, [_WrappedPage] shows [page] directly instead of wrapping it
+  /// in a Scaffold + AppBar. The page provides its own Scaffold. Needed by
+  /// the semantics pages so a SemanticsDebugger can sit at the route root
+  /// (above the AppBar); otherwise the debug overlay is offset by the
+  /// AppBar height.
+  final bool selfManaged;
+
+  const _Page(
+    this.name,
+    this.page,
+    this.description, {
+    this.selfManaged = false,
+  });
 }
 
 /// Section header widget with divider.
@@ -527,6 +606,7 @@ class _WrappedPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (page.selfManaged) return page.page;
     return Scaffold(
       appBar: AppBar(title: Text(page.name)),
       body: page.page,
