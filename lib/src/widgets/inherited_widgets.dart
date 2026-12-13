@@ -193,11 +193,31 @@ class SharedRenderTexture {
   void _ensureDeferredSession() {
     for (final painter in painters) {
       final factory = painter.riveFactory;
-      if (factory == null ||
-          !rive_deferred.deferredAutoAttach(factory) ||
-          // Bound sessions (web's per-file) cannot serve a shared texture.
-          rive_deferred.deferredBoundToOneTexture(factory)) {
+      if (factory == null || !rive_deferred.deferredAutoAttach(factory)) {
         continue;
+      }
+      if (rive_deferred.deferredBoundToOneTexture(factory)) {
+        // On web, File.decode(..., riveFactory: Factory.rive) creates a
+        // per-file deferred session bound to one texture. Attach it when this
+        // panel is its sole live texture and no other painter in the panel
+        // carries a different bound session; otherwise skip to avoid stealing
+        // another texture's session or mixing incompatible sessions.
+        final holder = rive_deferred.deferredAttachedTexture(factory);
+        if (holder is rive.RenderTexture &&
+            !identical(holder, texture) &&
+            !holder.isDisposed) {
+          continue;
+        }
+        final hasOtherBoundSession = painters.any((other) {
+          final otherFactory = other.riveFactory;
+          return otherFactory != null &&
+              !identical(otherFactory, factory) &&
+              rive_deferred.deferredBoundToOneTexture(otherFactory);
+        });
+        if (hasOtherBoundSession) {
+          continue;
+        }
+        rive_deferred.setDeferredAttachedTexture(factory, texture);
       }
       texture.useDeferredSession(factory);
       return;
